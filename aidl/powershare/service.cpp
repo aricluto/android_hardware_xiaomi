@@ -11,7 +11,7 @@
 #include <string>
 #include <memory>
 
-using aidl::vendor::lineage::powershare::PowerShare;
+using aidl::vendor::xiaomi::hardware::powershare::PowerShare;
 
 int main() {
     ABinderProcess_setThreadPoolMaxThreadCount(0);

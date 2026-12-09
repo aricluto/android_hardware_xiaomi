@@ -4,9 +4,9 @@
 //
 
 cc_binary {
-    name: "vendor.lineage.powershare-service.xiaomi",
-    vintf_fragments: ["vendor.lineage.powershare-service.xiaomi.xml"],
-    init_rc: ["vendor.lineage.powershare-service.xiaomi.rc"],
+    name: "vendor.xiaomi.hardware.powershare-service.xiaomi",
+    vintf_fragments: ["vendor.xiaomi.hardware.powershare-service.xiaomi.xml"],
+    init_rc: ["vendor.xiaomi.hardware.powershare-service.xiaomi.rc"],
     vendor: true,
     relative_install_path: "hw",
     srcs: [
@@ -16,6 +16,6 @@ cc_binary {
     shared_libs: [
         "libbase",
         "libbinder_ndk",
-        "vendor.lineage.powershare-V1-ndk",
+        "vendor.xiaomi.hardware.powershare-V1-ndk",
     ],
 }

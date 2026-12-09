@@ -5,11 +5,12 @@
 
 #pragma once
 
-#include <aidl/vendor/lineage/powershare/BnPowerShare.h>
+#include <aidl/vendor/xiaomi/hardware/powershare/BnPowerShare.h>
 
 namespace aidl {
 namespace vendor {
-namespace lineage {
+namespace xiaomi {
+namespace hardware {
 namespace powershare {
 
 class PowerShare : public BnPowerShare {
@@ -21,6 +22,7 @@ class PowerShare : public BnPowerShare {
 };
 
 }  // namespace powershare
-}  // namespace lineage
+}  // namespace hardware
+}  // namespace xiaomi
 }  // namespace vendor
 }  // namespace aidl

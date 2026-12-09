@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-#define LOG_TAG "vendor.lineage.powershare-service.xiaomi"
+#define LOG_TAG "vendor.xiaomi.hardware.powershare-service.xiaomi"
 
 #include "PowerShare.h"
 
@@ -26,7 +26,8 @@ constexpr const char* kReverseChargeModePath = "/sys/class/qcom-battery/reverse_
 
 namespace aidl {
 namespace vendor {
-namespace lineage {
+namespace xiaomi {
+namespace hardware {
 namespace powershare {
 
 ndk::ScopedAStatus PowerShare::getMinBattery(int32_t* _aidl_return) {
@@ -59,6 +60,7 @@ ndk::ScopedAStatus PowerShare::setMinBattery(int32_t /* minBattery */) {
 }
 
 }  // namespace powershare
-}  // namespace lineage
+}  // namespace hardware
+}  // namespace xiaomi
 }  // namespace vendor
 }  // namespace aidl
