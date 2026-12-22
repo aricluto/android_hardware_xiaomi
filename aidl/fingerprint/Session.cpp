@@ -10,9 +10,6 @@
 #include "Session.h"
 
 #include "CancellationSignal.h"
-#include <vector>
-#include <memory>
-#include <functional>
 
 namespace aidl::android::hardware::biometrics::fingerprint {
 
@@ -64,6 +61,16 @@ ndk::ScopedAStatus Session::revokeChallenge(int64_t challenge) {
 
 ndk::ScopedAStatus Session::enroll(const HardwareAuthToken& hat,
                                    std::shared_ptr<ICancellationSignal>* out) {
+    if (mClosed.load(std::memory_order_acquire)) {
+        *out = SharedRefBase::make<CancellationSignal>(std::weak_ptr<Session>{}, 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    uint64_t opGen = 0;
+    {
+        std::lock_guard<std::mutex> lock(mOpMutex);
+        opGen = ++mOpGen;
+        mOpState = OpState::ACTIVE;
+    }
     hw_auth_token_t authToken;
     translate(hat, authToken);
 #ifndef IMPL_V2
@@ -72,36 +79,65 @@ ndk::ScopedAStatus Session::enroll(const HardwareAuthToken& hat,
     int error = mDevice->enroll(mDevice, &authToken);
 #endif
     if (error) {
+        {
+            std::lock_guard<std::mutex> lock(mOpMutex);
+            if (mOpGen == opGen) {
+                mOpState = OpState::IDLE;
+            }
+        }
         ALOGE("enroll failed: %d", error);
         mCb->onError(Error::UNABLE_TO_PROCESS, error);
     }
 
-    *out = SharedRefBase::make<CancellationSignal>(this);
+    *out = SharedRefBase::make<CancellationSignal>(this->ref<Session>(), opGen);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::authenticate(int64_t operationId,
                                          std::shared_ptr<ICancellationSignal>* out) {
-    checkSensorLockout();
+    if (mClosed.load(std::memory_order_acquire)) {
+        *out = SharedRefBase::make<CancellationSignal>(std::weak_ptr<Session>{}, 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    if (checkSensorLockout()) {
+        *out = SharedRefBase::make<CancellationSignal>(this->ref<Session>(), 0);
+        return ndk::ScopedAStatus::ok();
+    }
+    uint64_t opGen = 0;
+    {
+        std::lock_guard<std::mutex> lock(mOpMutex);
+        opGen = ++mOpGen;
+        mOpState = OpState::ACTIVE;
+    }
 #ifndef IMPL_V2
     int error = mDevice->authenticate(mDevice, operationId, mUserId);
 #else
     int error = mDevice->authenticate(mDevice, operationId);
 #endif
     if (error) {
+        {
+            std::lock_guard<std::mutex> lock(mOpMutex);
+            if (mOpGen == opGen) {
+                mOpState = OpState::IDLE;
+            }
+        }
         ALOGE("authenticate failed: %d", error);
         mCb->onError(Error::UNABLE_TO_PROCESS, error);
     }
 
-    *out = SharedRefBase::make<CancellationSignal>(this);
+    *out = SharedRefBase::make<CancellationSignal>(this->ref<Session>(), opGen);
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::detectInteraction(std::shared_ptr<ICancellationSignal>* out) {
+    if (mClosed.load(std::memory_order_acquire)) {
+        *out = SharedRefBase::make<CancellationSignal>(std::weak_ptr<Session>{}, 0);
+        return ndk::ScopedAStatus::ok();
+    }
     ALOGD("Detect interaction is not supported");
     mCb->onError(Error::UNABLE_TO_PROCESS, 0 /* vendorCode */);
 
-    *out = SharedRefBase::make<CancellationSignal>(this);
+    *out = SharedRefBase::make<CancellationSignal>(this->ref<Session>(), 0);
     return ndk::ScopedAStatus::ok();
 }
 
@@ -173,13 +209,27 @@ ndk::ScopedAStatus Session::resetLockout(const HardwareAuthToken& hat) {
 
 ndk::ScopedAStatus Session::onPointerDown(int32_t /*pointerId*/, int32_t x, int32_t y, float minor,
                                           float major) {
+    if (mClosed.load(std::memory_order_acquire)) {
+        return ndk::ScopedAStatus::ok();
+    }
     if (mUdfpsHandler) {
         mUdfpsHandler->onFingerDown(x, y, minor, major);
+    }
+    bool shouldSendStart = false;
+    {
+        std::lock_guard<std::mutex> lock(mOpMutex);
+        shouldSendStart = (mOpState == OpState::ACTIVE);
+    }
+    if (shouldSendStart) {
+        mCb->onAcquired(AcquiredInfo::START, 0 /* vendorCode */);
     }
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus Session::onPointerUp(int32_t /*pointerId*/) {
+    if (mClosed.load(std::memory_order_acquire)) {
+        return ndk::ScopedAStatus::ok();
+    }
     if (mUdfpsHandler) {
         mUdfpsHandler->onFingerUp();
     }
@@ -231,15 +281,47 @@ ndk::ScopedAStatus Session::setIgnoreDisplayTouches(bool /*shouldIgnore*/) {
     return ndk::ScopedAStatus::ok();
 }
 
-ndk::ScopedAStatus Session::cancel() {
+ndk::ScopedAStatus Session::cancel(uint64_t opGen) {
+    if (opGen == 0 || mClosed.load(std::memory_order_acquire)) {
+        return ndk::ScopedAStatus::ok();
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(mOpMutex);
+        if (opGen != mOpGen || mOpState != OpState::ACTIVE) {
+            return ndk::ScopedAStatus::ok();
+        }
+        mOpState = OpState::CANCELING;
+    }
+
     if (mUdfpsHandler) {
         mUdfpsHandler->cancel();
     }
 
     int ret = mDevice->cancel(mDevice);
 
+    bool sendCanceled = false;
+    {
+        std::lock_guard<std::mutex> lock(mOpMutex);
+        if (ret == 0) {
+            if (mOpGen == opGen && mOpState == OpState::CANCELING) {
+                const auto now = std::chrono::steady_clock::now();
+                mOpState = OpState::IDLE;
+                mSynthCancelPending = 1;
+                mSynthCancelTime = now;
+                sendCanceled = true;
+            }
+        } else {
+            if (mOpGen == opGen && mOpState == OpState::CANCELING) {
+                mOpState = OpState::ACTIVE;
+            }
+        }
+    }
+
     if (ret == 0) {
-        mCb->onError(Error::CANCELED, 0 /* vendorCode */);
+        if (sendCanceled && !mClosed.load(std::memory_order_acquire)) {
+            mCb->onError(Error::CANCELED, 0 /* vendorCode */);
+        }
         return ndk::ScopedAStatus::ok();
     }
 
@@ -247,7 +329,24 @@ ndk::ScopedAStatus Session::cancel() {
 }
 
 ndk::ScopedAStatus Session::close() {
-    mClosed = true;
+    if (mClosed.exchange(true, std::memory_order_acq_rel)) {
+        return ndk::ScopedAStatus::ok();
+    }
+    bool needCancel = false;
+    {
+        std::lock_guard<std::mutex> lock(mOpMutex);
+        if (mOpState == OpState::ACTIVE || mOpState == OpState::CANCELING) {
+            mOpState = OpState::IDLE;
+            needCancel = true;
+        }
+        mSynthCancelPending = 0;
+    }
+    if (needCancel) {
+        if (mUdfpsHandler) {
+            mUdfpsHandler->cancel();
+        }
+        mDevice->cancel(mDevice);
+    }
     mCb->onSessionClosed();
     AIBinder_DeathRecipient_delete(mDeathRecipient);
     return ndk::ScopedAStatus::ok();
@@ -258,7 +357,7 @@ binder_status_t Session::linkToDeath(AIBinder* binder) {
 }
 
 bool Session::isClosed() {
-    return mClosed;
+    return mClosed.load(std::memory_order_acquire);
 }
 
 // Translate from errors returned by traditional HAL (see fingerprint.h) to
@@ -364,15 +463,52 @@ void Session::lockoutTimerExpired() {
 }
 
 void Session::notify(const fingerprint_msg_t* msg) {
+    if (mClosed.load(std::memory_order_acquire)) {
+        return;
+    }
     // const uint64_t devId = reinterpret_cast<uint64_t>(mDevice);
     switch (msg->type) {
         case FINGERPRINT_ERROR: {
             int32_t vendorCode = 0;
             Error result = VendorErrorFilter(msg->data.error, &vendorCode);
+            bool shouldSend = true;
+            {
+                std::lock_guard<std::mutex> lock(mOpMutex);
+                if (result == Error::CANCELED) {
+                    const auto now = std::chrono::steady_clock::now();
+                    if (mSynthCancelPending > 0 &&
+                        (now - mSynthCancelTime) <= std::chrono::milliseconds(500)) {
+                        --mSynthCancelPending;
+                        shouldSend = false;
+                    } else if (mOpState == OpState::CANCELING) {
+                        mOpState = OpState::IDLE;
+                        mSynthCancelPending = 0;
+                        shouldSend = true;
+                    } else if (mOpState == OpState::ACTIVE) {
+                        mOpState = OpState::IDLE;
+                        mSynthCancelPending = 0;
+                        shouldSend = true;
+                    } else {
+                        mSynthCancelPending = 0;
+                        shouldSend = false;
+                    }
+                } else {
+                    mOpState = OpState::IDLE;
+                    mSynthCancelPending = 0;
+                }
+            }
+            if (!shouldSend) {
+                ALOGD("Suppressing duplicate/stale Error::CANCELED");
+                break;
+            }
             ALOGD("onError(%hhd, %d)", result, vendorCode);
             mCb->onError(result, vendorCode);
         } break;
         case FINGERPRINT_ACQUIRED: {
+            {
+                std::lock_guard<std::mutex> lock(mOpMutex);
+                mSynthCancelPending = 0;
+            }
             int32_t vendorCode = 0;
             AcquiredInfo result =
                     VendorAcquiredFilter(msg->data.acquired.acquired_info, &vendorCode);
@@ -395,6 +531,13 @@ void Session::notify(const fingerprint_msg_t* msg) {
             ALOGD("onEnrollResult(fid=%d, rem=%d)", msg->data.enroll.finger.fid,
                   msg->data.enroll.samples_remaining);
 #endif
+            {
+                std::lock_guard<std::mutex> lock(mOpMutex);
+                mSynthCancelPending = 0;
+                if (msg->data.enroll.samples_remaining == 0) {
+                    mOpState = OpState::IDLE;
+                }
+            }
             mCb->onEnrollmentProgress(msg->data.enroll.finger.fid,
                                       msg->data.enroll.samples_remaining);
 
@@ -425,6 +568,13 @@ void Session::notify(const fingerprint_msg_t* msg) {
 #else
             ALOGD("onAuthenticated(fid=%d)", msg->data.authenticated.finger.fid);
 #endif
+            {
+                std::lock_guard<std::mutex> lock(mOpMutex);
+                mSynthCancelPending = 0;
+                if (msg->data.authenticated.finger.fid != 0) {
+                    mOpState = OpState::IDLE;
+                }
+            }
             if (msg->data.authenticated.finger.fid != 0) {
                 const hw_auth_token_t hat = msg->data.authenticated.hat;
                 HardwareAuthToken authToken;

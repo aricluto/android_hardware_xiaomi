@@ -6,12 +6,19 @@
 
 #include "CancellationSignal.h"
 
+#include <utility>
+
 namespace aidl::android::hardware::biometrics::fingerprint {
 
-CancellationSignal::CancellationSignal(Session* session) : mSession(session) {}
+CancellationSignal::CancellationSignal(std::weak_ptr<Session> session, uint64_t opGen)
+    : mSession(std::move(session)), mOpGen(opGen) {}
 
 ndk::ScopedAStatus CancellationSignal::cancel() {
-    return mSession->cancel();
+    auto session = mSession.lock();
+    if (!session) {
+        return ndk::ScopedAStatus::ok();
+    }
+    return session->cancel(mOpGen);
 }
 
 }  // namespace aidl::android::hardware::biometrics::fingerprint

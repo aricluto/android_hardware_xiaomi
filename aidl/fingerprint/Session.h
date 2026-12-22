@@ -7,6 +7,10 @@
 #pragma once
 #define LOG_TAG "android.hardware.biometrics.fingerprint-service.xiaomi"
 
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <mutex>
 #include <aidl/android/hardware/biometrics/fingerprint/BnSession.h>
 #include <aidl/android/hardware/biometrics/fingerprint/ISessionCallback.h>
 #include <android/log.h>
@@ -20,8 +24,6 @@
 
 #include "LockoutTracker.h"
 #include "UdfpsHandler.h"
-#include <vector>
-#include <memory>
 
 using ::aidl::android::hardware::biometrics::common::ICancellationSignal;
 using ::aidl::android::hardware::biometrics::common::OperationContext;
@@ -66,7 +68,7 @@ class Session : public BnSession {
     ndk::ScopedAStatus onPointerCancelWithContext(const PointerContext& context) override;
     ndk::ScopedAStatus setIgnoreDisplayTouches(bool shouldIgnore) override;
 
-    ndk::ScopedAStatus cancel();
+    ndk::ScopedAStatus cancel(uint64_t opGen);
     binder_status_t linkToDeath(AIBinder* binder);
     bool isClosed();
     void notify(const fingerprint_msg_t* msg);
@@ -74,7 +76,18 @@ class Session : public BnSession {
   private:
     fingerprint_device_t* mDevice;
     LockoutTracker mLockoutTracker;
-    bool mClosed = false;
+    enum class OpState {
+        IDLE,
+        ACTIVE,
+        CANCELING,
+    };
+
+    std::atomic<bool> mClosed{false};
+    std::mutex mOpMutex;
+    OpState mOpState = OpState::IDLE;
+    uint64_t mOpGen = 0;
+    int mSynthCancelPending = 0;
+    std::chrono::steady_clock::time_point mSynthCancelTime{};
 
     // static ndk::ScopedAStatus ErrorFilter(int32_t error);
     static Error VendorErrorFilter(int32_t error, int32_t* vendorCode);
