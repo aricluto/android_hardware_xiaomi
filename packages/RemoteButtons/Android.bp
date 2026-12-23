@@ -12,9 +12,9 @@ android_app {
     sdk_version: "system_current",
     product_specific: true,
     privileged: true,
-    privapp_allowlist: "privapp_allowlist_org.lineageos.remotebuttons.xml",
+    privapp_allowlist: "privapp_allowlist_com.xiaomi.remotebuttons.xml",
     asset_dirs: ["assets"],
-    required: ["default-permissions_org.lineageos.remotebuttons.xml"],
+    required: ["default-permissions_com.xiaomi.remotebuttons.xml"],
     static_libs: [
         "androidx.core_core-ktx",
         "androidx.fragment_fragment-ktx",
@@ -28,8 +28,8 @@ android_app {
 }
 
 prebuilt_etc {
-    name: "default-permissions_org.lineageos.remotebuttons.xml",
-    src: "default-permissions_org.lineageos.remotebuttons.xml",
+    name: "default-permissions_com.xiaomi.remotebuttons.xml",
+    src: "default-permissions_com.xiaomi.remotebuttons.xml",
     sub_dir: "default-permissions",
     product_specific: true,
 }

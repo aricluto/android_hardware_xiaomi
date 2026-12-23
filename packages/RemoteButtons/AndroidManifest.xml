@@ -4,7 +4,7 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.lineageos.remotebuttons">
+    package="com.xiaomi.remotebuttons">
 
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS_PRIVILEGED" />
@@ -35,7 +35,7 @@
         <!-- TV Settings > Remotes & Accessories > Set up remote buttons -->
         <provider
             android:name=".settings.IrSliceProvider"
-            android:authorities="org.lineageos.remotebuttons.slice"
+            android:authorities="com.xiaomi.remotebuttons.slice"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

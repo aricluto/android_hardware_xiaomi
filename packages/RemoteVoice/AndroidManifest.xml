@@ -4,7 +4,7 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.lineageos.remotevoice">
+    package="com.xiaomi.remotevoice">
 
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <!-- The voice characteristics belong to the remote's HID service -->

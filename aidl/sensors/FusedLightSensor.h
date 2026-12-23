@@ -38,7 +38,7 @@ namespace implementation {
  */
 class FusedLightSensor {
   public:
-    static constexpr const char* kStringType = "org.lineageos.sensor.fused_light";
+    static constexpr const char* kStringType = "com.xiaomi.sensor.fused_light";
 
     using ActivateFn = std::function<V1_0::Result(int32_t handle, bool enabled)>;
     using BatchFn =
