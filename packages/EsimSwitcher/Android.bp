@@ -15,7 +15,7 @@ android_app {
     static_libs: [
         "androidx.core_core",
         "androidx.preference_preference",
-        "org.lineageos.settings.resources",
+        "com.xiaomi.settings.resources",
         "SettingsLib",
     ],
     optional_uses_libs: [
